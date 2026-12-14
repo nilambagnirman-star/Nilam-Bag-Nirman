@@ -1,0 +1,11 @@
+# Legacy Hostinger PHP/MySQL files (not deployed to Vercel)
+api/enquiry.php
+config.php
+database.sql
+setup-admin.php
+admin/
+includes/
+vendor/
+storage/
+.htaccess
+INSTALL-HOSTINGER.md
