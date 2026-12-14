@@ -129,6 +129,27 @@ async function sendViaSmtp({ to, replyTo, subject, html, attachments }) {
   });
 }
 
+const DEFAULT_SHEET_WEBHOOK_URL =
+  'https://script.google.com/macros/s/AKfycbz_56GJpN4mbJqEqeivef1cWnT3ivzgIJ-bfVM_nSDvsARp8ZlbC_gBa9TBPgoFJOjx/exec';
+
+async function sendToGoogleSheet(payload) {
+  const webhookUrl = String(process.env.GOOGLE_SHEET_WEBHOOK_URL || DEFAULT_SHEET_WEBHOOK_URL).trim();
+  if (!webhookUrl) return false;
+
+  const res = await fetch(webhookUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(8000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Google Sheet webhook error (${res.status}): ${errText}`);
+  }
+  return true;
+}
+
 export async function POST(request) {
   try {
     const contentType = request.headers.get('content-type') || '';
@@ -199,13 +220,15 @@ export async function POST(request) {
 
     const to = process.env.MAIL_TO || 'nilambagnirman@gmail.com';
     const subject = `Bulk Quote Enquiry: ${d.cat} (${d.qty} units) — ${d.company}`;
-    const html = buildEmailHtml(d, attachments.map((a) => a.filename));
+    const attachmentNames = attachments.map((a) => a.filename);
+    const html = buildEmailHtml(d, attachmentNames);
 
     const hasResend = Boolean(process.env.RESEND_API_KEY);
     const hasSmtp = Boolean(process.env.SMTP_USER && process.env.SMTP_PASS);
+    const hasSheet = Boolean(String(process.env.GOOGLE_SHEET_WEBHOOK_URL || DEFAULT_SHEET_WEBHOOK_URL).trim());
 
-    if (!hasResend && !hasSmtp) {
-      console.error('[enquiry] Email provider not configured. Set SMTP_USER & SMTP_PASS (or RESEND_API_KEY) in Vercel Environment Variables.');
+    if (!hasResend && !hasSmtp && !hasSheet) {
+      console.error('[enquiry] Neither email provider nor GOOGLE_SHEET_WEBHOOK_URL is configured in Vercel Environment Variables.');
       return json(
         {
           success: false,
@@ -216,10 +239,41 @@ export async function POST(request) {
       );
     }
 
+    const tasks = [];
     if (hasResend) {
-      await sendViaResend({ to, replyTo: d.email, subject, html, attachments });
-    } else {
-      await sendViaSmtp({ to, replyTo: d.email, subject, html, attachments });
+      tasks.push(sendViaResend({ to, replyTo: d.email, subject, html, attachments }));
+    } else if (hasSmtp) {
+      tasks.push(sendViaSmtp({ to, replyTo: d.email, subject, html, attachments }));
+    }
+    if (hasSheet) {
+      tasks.push(
+        sendToGoogleSheet({
+          timestamp: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
+          enquiry_id: `NBN-${Date.now()}`,
+          name: d.name,
+          company: d.company,
+          email: d.email,
+          mobile: d.mobile,
+          category: d.cat,
+          product: d.prod || 'Any / Not specified',
+          quantity: d.qty,
+          expected_delivery: d.date || 'Not specified',
+          requirements: d.req || '',
+          attachments: attachmentNames.length ? attachmentNames.join(', ') : 'None',
+          source: 'vercel',
+        })
+      );
+    }
+
+    const results = await Promise.allSettled(tasks);
+    const allFailed = results.every((r) => r.status === 'rejected');
+    for (const r of results) {
+      if (r.status === 'rejected') {
+        console.error('[enquiry] Delivery target failed:', r.reason);
+      }
+    }
+    if (allFailed) {
+      throw results[0].reason;
     }
 
     return json({

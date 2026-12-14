@@ -14,6 +14,47 @@ function reply(bool $ok, string $msg, int $code = 200, array $extra = []): never
     exit;
 }
 
+function send_to_google_sheet(array $payload): void {
+    $url = defined('GOOGLE_SHEET_WEBHOOK_URL') ? trim((string)GOOGLE_SHEET_WEBHOOK_URL) : '';
+    if ($url === '') return;
+
+    $body = json_encode($payload, JSON_UNESCAPED_UNICODE);
+    if ($body === false) return;
+
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $body,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_TIMEOUT => 8,
+        ]);
+        $res = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        if ($res === false || $code >= 400) {
+            error_log('[NBN Google Sheet] cURL error (' . $code . '): ' . $err);
+        }
+        return;
+    }
+
+    $ctx = stream_context_create([
+        'http' => [
+            'method' => 'POST',
+            'header' => "Content-Type: application/json\r\n",
+            'content' => $body,
+            'timeout' => 8,
+            'follow_location' => 1,
+        ],
+    ]);
+    if (@file_get_contents($url, false, $ctx) === false) {
+        error_log('[NBN Google Sheet] HTTP request failed.');
+    }
+}
+
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') reply(false, 'Invalid request.', 405);
 if (empty($_POST) && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
     reply(false, 'The files you selected are too large. Please upload smaller files.', 413);
@@ -86,6 +127,23 @@ try {
 
     $sent = send_enquiry_mail($id, $d, $saved);                             // enquiry is already safely stored
     $pdo->prepare('UPDATE enquiries SET email_sent = ? WHERE id = ?')->execute([$sent ? 1 : 0, $id]);
+
+    $attachmentNames = array_map(fn($f) => $f['original_name'], $saved);
+    send_to_google_sheet([
+        'timestamp' => date('Y-m-d H:i:s'),
+        'enquiry_id' => 'NBN-' . $id,
+        'name' => $d['name'],
+        'company' => $d['company'],
+        'email' => $d['email'],
+        'mobile' => $d['phone'],
+        'category' => $d['category'],
+        'product' => $d['product'] !== '' ? $d['product'] : 'Any / Not specified',
+        'quantity' => $d['quantity'],
+        'expected_delivery' => $d['expected_delivery'] ?? 'Not specified',
+        'requirements' => $d['message'],
+        'attachments' => $attachmentNames ? implode(', ', $attachmentNames) : 'None',
+        'source' => 'hostinger',
+    ]);
 
     reply(true, 'Thank you, ' . $d['name'] . '. Our sales team will reply to your business email with a quotation.', 200, ['id' => $id]);
 } catch (Throwable $x) {

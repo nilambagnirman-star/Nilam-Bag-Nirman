@@ -22,6 +22,9 @@ define('MAIL_FROM',      'enquiry@yourdomain.com'); // must be the mailbox above
 define('MAIL_FROM_NAME', 'Nilam Bag Nirman Website');
 define('MAIL_TO',        'nilambagnirman@gmail.com');
 
+// ---- Google Sheets Webhook (Apps Script Web App URL) ----
+define('GOOGLE_SHEET_WEBHOOK_URL', 'https://script.google.com/macros/s/AKfycbz_56GJpN4mbJqEqeivef1cWnT3ivzgIJ-bfVM_nSDvsARp8ZlbC_gBa9TBPgoFJOjx/exec');
+
 // ---- Uploads ----
 // Default is inside the site (protected by .htaccess). Best practice on Hostinger:
 // use a folder ABOVE public_html, e.g. '/home/u000000000/nilam_uploads'
